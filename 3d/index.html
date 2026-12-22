@@ -1707,5 +1707,575 @@ const _showDead=showDead;showDead=function(){_deadAt=performance.now();_showDead
   requestAnimationFrame(frame);setTimeout(tick,60);
 })();
 </script>
+<script>
+// ===== Bamboo Dash 3D · Phase 2 art + UI upgrade (visual only; gameplay code untouched) =====
+(() => {
+  const T = THREE;
+
+  // ---------------- sky: golden-hour / azure gradient, warm sun halo ----------------
+  const skyU = sky.material.uniforms;
+  sky.material.fragmentShader = sky.material.fragmentShader
+    .replace('vec3 col=mix(hor,top,pow(h,.7));', `vec3 col=mix(hor,top,pow(h,.7));
+  { float dayF = 1.0 - night;
+    vec3 warm = vec3(1.0, .80, .50), azure = vec3(.16, .50, .92), mid = vec3(.42, .74, .92);
+    vec3 g2 = h < .28 ? mix(warm, mid, h / .28) : mix(mid, azure, (h - .28) / .72);
+    col = mix(col, g2, .62 * dayF);
+    float sd0 = max(dot(d, sunDir), 0.);
+    col += vec3(1.0, .78, .42) * pow(sd0, 3.0) * .22 * dayF;
+  }`);
+  sky.material.needsUpdate = true;
+
+  // ---------------- atmosphere per zone ----------------
+  const _zonePal = zonePal;
+  zonePal = function (z, dt) {
+    _zonePal(z, dt);
+    const day = 1 - pal.night;
+    rayMat.opacity = Math.min(.5, pal.rays * .42);
+    rayMat.color.set('#ffe2a0').lerp(pal.sc, .35);
+    mistMat.opacity = Math.min(.55, pal.mist * .65);
+    if (day > .3) {
+      scene.fog.color.lerp(_c.set('#ffe7bd'), .22 * day);
+      skyU.hor.value.lerp(_c.set('#ffd79a'), .35 * day);
+      skyU.top.value.lerp(_c.set('#2f7fd6'), .3 * day);
+    }
+  };
+
+  // ---------------- bamboo: emerald bark with rings, warm sunlit tips ----------------
+  {
+    const m = stalkMat;
+    m.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vBdY = position.y;')
+        .replace('void main() {', 'varying float vBdY;\nvoid main() {');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        { float seg = fract((vBdY + 14.0) / 1.5);
+          float ring = smoothstep(.0, .05, seg) * (1.0 - smoothstep(.10, .17, seg));
+          float pale = smoothstep(.17, .24, seg) * (1.0 - smoothstep(.30, .40, seg));
+          diffuseColor.rgb *= vec3(.80, 1.02, .70);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.55, .72, .45), ring);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.18, .80) + vec3(.06, .05, .0), pale * .7);
+          float hgt = clamp((vBdY + 14.0) / 30.0, 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.10, .70), hgt * .5);
+        }`).replace('void main() {', 'varying float vBdY;\nvoid main() {');
+    };
+    m.customProgramCacheKey = () => 'bd3d-p2-stalk';
+    m.needsUpdate = true;
+  }
+  // leaves: richer greens + wind sway
+  leafMat.bdTime = { value: 0 };
+  {
+    const m = leafMat;
+    m.onBeforeCompile = sh => {
+      sh.uniforms.bdTime = m.bdTime;
+      sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        { float ph = bdTime * 1.9 + instanceMatrix[3][0] * .35 + instanceMatrix[3][2] * .27;
+          float w = max(position.y, 0.0) + .25;
+          transformed.x += sin(ph) * .10 * w; transformed.z += cos(ph * .8) * .06 * w; }
+        #endif`)
+        .replace('void main() {', 'uniform float bdTime;\nvoid main() {');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb *= vec3(.78, 1.06, .62);
+        float lum = dot(diffuseColor.rgb, vec3(.3, .6, .1));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.08, .55), smoothstep(.2, .7, lum) * .5);`);
+    };
+    m.customProgramCacheKey = () => 'bd3d-p2-leaf';
+    m.needsUpdate = true;
+  }
+
+  // ---------------- track: warm carved sandstone lanes with grooves + moss borders ----------------
+  const laneTex = cvs(1024, 512, (g, w, h) => {
+    const rnd = mulberry(77);
+    g.fillStyle = '#9c7044'; g.fillRect(0, 0, w, h);
+    const laneW = w / 3;
+    for (let L = 0; L < 3; L++) {
+      const x0 = L * laneW;
+      const rows = 4, rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        const off = (r % 2) * laneW * .25;
+        for (let c = -1; c < 3; c++) {
+          const sx = x0 + c * laneW * .5 + off + 4, sy = r * rh + 4, sw = laneW * .5 - 8, sh2 = rh - 8;
+          const tone = 176 + rnd() * 34;
+          g.fillStyle = `rgb(${tone + 34},${tone - 4},${tone - 58})`;
+          g.beginPath(); g.roundRect(sx, sy, sw, sh2, 12); g.fill();
+          g.fillStyle = 'rgba(255,238,196,.30)'; g.fillRect(sx + 6, sy + 4, sw - 12, 5);
+          g.fillStyle = 'rgba(70,40,15,.28)'; g.fillRect(sx + 6, sy + sh2 - 8, sw - 12, 5);
+        }
+      }
+    }
+    for (let i = 0; i < 8000; i++) { g.fillStyle = rnd() < .5 ? 'rgba(70,40,15,.13)' : 'rgba(255,240,200,.12)'; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 2); }
+    for (const u of [1 / 3, 2 / 3]) {
+      const x = u * w;
+      g.fillStyle = 'rgba(50,28,10,.6)'; g.fillRect(x - 8, 0, 16, h);
+      g.fillStyle = 'rgba(255,214,110,.8)'; g.fillRect(x - 2.5, 0, 5, h);
+    }
+    for (const [x0, dir] of [[0, 1], [w, -1]]) {
+      const grd = g.createLinearGradient(x0, 0, x0 + dir * 80, 0);
+      grd.addColorStop(0, 'rgba(58,124,44,.98)'); grd.addColorStop(.7, 'rgba(84,150,56,.85)'); grd.addColorStop(1, 'rgba(84,150,56,0)');
+      g.fillStyle = grd; g.fillRect(Math.min(x0, x0 + dir * 80), 0, 80, h);
+      for (let i = 0; i < 600; i++) { const x = x0 + dir * rnd() * 72; g.fillStyle = rnd() < .5 ? 'rgba(28,78,24,.5)' : 'rgba(170,222,100,.45)'; g.fillRect(x, rnd() * h, 2 + rnd() * 4, 3 + rnd() * 6); }
+    }
+  });
+  laneTex.wrapS = laneTex.wrapT = T.RepeatWrapping;
+  laneTex.anisotropy = 8;
+  pathMat.map = laneTex; pathMat.bumpMap = null; pathMat.needsUpdate = true;
+
+  // ---------------- layered sunlit canyon cliffs ----------------
+  const cliffTex = cvs(512, 512, (g, w, h) => {
+    const rnd = mulberry(55);
+    const base = g.createLinearGradient(0, 0, 0, h); base.addColorStop(0, '#d9a874'); base.addColorStop(.5, '#c08a5a'); base.addColorStop(1, '#8e6244');
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 34; i++) { const y = rnd() * h, hh = 6 + rnd() * 22; g.fillStyle = rnd() < .5 ? 'rgba(80,42,24,.30)' : 'rgba(255,226,180,.26)'; g.fillRect(0, y, w, hh); }
+    for (let i = 0; i < 30; i++) { let x = rnd() * w, y = 0; g.strokeStyle = 'rgba(60,30,18,.38)'; g.lineWidth = 1 + rnd() * 3; g.beginPath(); g.moveTo(x, y); while (y < h) { x += (rnd() - .5) * 18; y += 10 + rnd() * 25; g.lineTo(x, y); } g.stroke(); }
+    for (let i = 0; i < 2200; i++) { g.fillStyle = rnd() < .5 ? 'rgba(40,22,14,.18)' : 'rgba(255,244,220,.16)'; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 2); }
+    for (let i = 0; i < 40; i++) { const x = rnd() * w, l = 30 + rnd() * 160; g.fillStyle = 'rgba(70,130,50,.45)'; g.fillRect(x, 0, 3 + rnd() * 8, l); }
+  });
+  cliffTex.wrapS = cliffTex.wrapT = T.RepeatWrapping;
+  function cliffGeo(seed, depth) {
+    const g = new T.BoxGeometry(depth, 34, 6.2, 3, 16, 6).toNonIndexed();
+    const pos = g.attributes.position, rnd = mulberry(seed), ph = [rnd() * 9, rnd() * 9, rnd() * 9];
+    for (let i = 0; i < pos.count; i++) {
+      let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const inner = depth > 0 ? x < 0 : x > 0;
+      if (inner || Math.abs(y) > 16.9) {
+        const n = Math.sin(z * 1.3 + ph[0] + y * .21) * .55 + Math.sin(y * .9 + ph[1]) * .45 + Math.sin(z * 3.1 + y * 1.7 + ph[2]) * .22;
+        const ledge = Math.floor((y + 17) / 3.2) % 2 ? .4 : 0;
+        x += (depth > 0 ? -1 : 1) * (n * .95 + ledge);
+      }
+      pos.setXYZ(i, x, y, z);
+    }
+    g.computeVertexNormals();
+    const nr = g.attributes.normal, col = new Float32Array(pos.count * 3), c = new T.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i), ny = nr.getY(i);
+      const t = clamp((y + 17) / 34, 0, 1);
+      c.set('#a8704a').lerp(new T.Color('#e8b47e'), t);
+      if (ny > .55) c.lerp(new T.Color('#5f9a3a'), .8);
+      if (t > .82) c.lerp(new T.Color('#6fae42'), (t - .82) * 3.2);
+      c.multiplyScalar((1.05 + .3 * t) * (.92 + .08 * Math.sin(y * 2.3 + pos.getZ(i) * .4)));
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new T.BufferAttribute(col, 3));
+    return g;
+  }
+  const cliffMat = new T.MeshBasicMaterial({ map: cliffTex, vertexColors: true });
+  const CLIFF_N = 64;
+  const cliffL = new T.InstancedMesh(cliffGeo(3, 9), cliffMat, CLIFF_N), cliffR = new T.InstancedMesh(cliffGeo(8, -9), cliffMat, CLIFF_N);
+  const farL = new T.InstancedMesh(cliffGeo(13, 14), cliffMat, CLIFF_N), farR = new T.InstancedMesh(cliffGeo(21, -14), cliffMat, CLIFF_N);
+  [cliffL, cliffR, farL, farR].forEach(m => { m.frustumCulled = false; m.count = 0; scene.add(m); });
+  const cliffTint = new T.Color();
+  function drawCliffs() {
+    const playing = !(gs === 'menu' || gs === 'loading' || isMenuScreen());
+    const d0 = playing ? dist : 0, back = 24;
+    let nL = 0, nR = 0, fL = 0, fR = 0;
+    const k0 = Math.floor((d0 - back) / 6);
+    cliffTint.copy(pal.fog).lerp(_c.set('#fff2dc'), .55);
+    cliffMat.color.copy(cliffTint);
+    for (let k = k0; k < k0 + CLIFF_N; k++) {
+      const d = k * 6 + 3;
+      for (const side of [-1, 1]) {
+        const off = 20 + hsh(k * 5 + side) * 3.5, w = tw(d, side * off);
+        if (!nearPath(w.x, w.z, 13)) {
+          const m = side < 0 ? cliffL : cliffR, i = side < 0 ? nL : nR;
+          const hh = .8 + hsh(k * 7 + side * 3) * .45;
+          _quat.setFromAxisAngle(_Y, w.yaw);
+          _mat.compose(_pos.set(w.x, 6 - (1 - hh) * 6, w.z), _quat, _scl.set(1, hh, 1));
+          m.setMatrixAt(i, _mat); if (side < 0) nL++; else nR++;
+        }
+        if (k % 2 === 0) {
+          const off2 = 40 + hsh(k * 9 + side) * 8, w2 = tw(d, side * off2);
+          if (!nearPath(w2.x, w2.z, 24)) {
+            const m = side < 0 ? farL : farR, i = side < 0 ? fL : fR;
+            const hh = 1.1 + hsh(k * 3 + side) * .6;
+            _quat.setFromAxisAngle(_Y, w2.yaw);
+            _mat.compose(_pos.set(w2.x, 8, w2.z), _quat, _scl.set(1.6, hh, 2.05));
+            m.setMatrixAt(i, _mat); if (side < 0) fL++; else fR++;
+          }
+        }
+      }
+    }
+    cliffL.count = nL; cliffR.count = nR; farL.count = fL; farR.count = fR;
+    [cliffL, cliffR, farL, farR].forEach(m => m.instanceMatrix.needsUpdate = true);
+  }
+
+  // ---------------- stone lanterns + crimson torii framing the run ----------------
+  const stoneTex = cvs(128, 128, (g, w, h) => {
+    const rnd = mulberry(4); g.fillStyle = '#b9b3a6'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) { g.fillStyle = rnd() < .5 ? 'rgba(60,55,50,.18)' : 'rgba(255,255,250,.16)'; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 3, 2 + rnd() * 3); }
+    for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(80,130,55,.35)'; g.beginPath(); g.arc(rnd() * w, h - rnd() * 40, 3 + rnd() * 8, 0, 7); g.fill(); }
+  });
+  const woodTex = cvs(128, 128, (g, w, h) => {
+    const rnd = mulberry(6); g.fillStyle = '#c8322a'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) { g.strokeStyle = rnd() < .5 ? 'rgba(90,10,8,.25)' : 'rgba(255,140,110,.18)'; g.lineWidth = 1 + rnd() * 2; const x = rnd() * w; g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + 6, h * .3, x - 6, h * .6, x + 2, h); g.stroke(); }
+  });
+  const stoneMat = new T.MeshLambertMaterial({ map: stoneTex });
+  const lanternGlow = new T.MeshBasicMaterial({ color: 0xffc85a });
+  const LAN_N = 60;
+  const cyl = new T.CylinderGeometry(1, 1, 1, 8), box = new T.BoxGeometry(1, 1, 1), sph = new T.SphereGeometry(1, 10, 8);
+  const mkInst = (geo, mat, n) => { const m = new T.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.count = 0; scene.add(m); return m; };
+  const lanBase = mkInst(cyl, stoneMat, LAN_N), lanPost = mkInst(cyl, stoneMat, LAN_N), lanBox = mkInst(box, lanternGlow, LAN_N), lanRoof = mkInst(new T.ConeGeometry(1, 1, 6), stoneMat, LAN_N), lanCap = mkInst(sph, stoneMat, LAN_N);
+  const lanHalo = mkInst(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: glowTex, color: 0xffb840, transparent: true, opacity: .55, depthWrite: false, blending: T.AdditiveBlending }), LAN_N);
+  const toriiMat = new T.MeshLambertMaterial({ map: woodTex });
+  const darkWood = new T.MeshLambertMaterial({ color: 0x2a1a14 });
+  const TOR_N = 16;
+  const torPillar = mkInst(cyl, toriiMat, TOR_N * 2), torTop = mkInst(box, toriiMat, TOR_N), torTop2 = mkInst(box, darkWood, TOR_N), torTie = mkInst(box, toriiMat, TOR_N);
+  const _mat2 = new T.Matrix4(), _p2 = new T.Vector3(), _s2 = new T.Vector3(), _q2 = new T.Quaternion();
+  function put(mesh, i, x, y, z, yaw, sx, sy, sz) { _q2.setFromAxisAngle(_Y, yaw); mesh.setMatrixAt(i, _mat2.compose(_p2.set(x, y, z), _q2, _s2.set(sx, sy, sz))); }
+  function drawDecor(t) {
+    const playing = !(gs === 'menu' || gs === 'loading' || isMenuScreen());
+    const d0 = playing ? dist : 0;
+    let n = 0;
+    const k0 = Math.floor((d0 - 16) / 9);
+    for (let k = k0; k < k0 + LAN_N / 2 && n < LAN_N; k++) {
+      for (const side of [-1, 1]) {
+        if (hsh(k * 13 + side * 2) < .25) continue;
+        const d = k * 9 + 2, w = tw(d, side * 5.35);
+        if (pits.some(q => d > q.d - 1 && d < q.d + q.len + 1) || corners.some(c => Math.abs(d - c.d) < 7)) continue;
+        const i = n++;
+        put(lanBase, i, w.x, .12, w.z, w.yaw, .36, .24, .36);
+        put(lanPost, i, w.x, .62, w.z, w.yaw, .12, .8, .12);
+        put(lanBox, i, w.x, 1.25, w.z, w.yaw + Math.PI / 4, .46, .42, .46);
+        put(lanRoof, i, w.x, 1.64, w.z, w.yaw + Math.PI / 4, .5, .36, .5);
+        put(lanCap, i, w.x, 1.88, w.z, w.yaw, .09, .1, .09);
+        lanHalo.setMatrixAt(i, _mat2.compose(_p2.set(w.x, 1.25, w.z), camera.quaternion, _s2.set(1.7, 1.7, 1)));
+      }
+    }
+    [lanBase, lanPost, lanBox, lanRoof, lanCap, lanHalo].forEach(m => { m.count = n; m.instanceMatrix.needsUpdate = true; });
+    lanternGlow.color.setHSL(.11, 1, .55 + .05 * Math.sin(t * 3));
+    let tp = 0;
+    const t0 = Math.floor((d0 - 20) / 48);
+    for (let k = t0; k < t0 + TOR_N && tp < TOR_N; k++) {
+      const d = k * 48 + 24;
+      if (corners.some(c => Math.abs(d - c.d) < 12)) continue;
+      const w = tw(d, 0), yaw = w.yaw, cx = Math.cos(yaw), cz = -Math.sin(yaw);
+      for (const side of [-1, 1]) {
+        const px = w.x + cx * side * 6.1, pz = w.z + cz * side * 6.1;
+        put(torPillar, tp * 2 + (side > 0 ? 1 : 0), px, 3.1, pz, yaw, .22, 6.2, .22);
+      }
+      put(torTie, tp, w.x, 5.25, w.z, yaw, 12.9, .3, .34);
+      put(torTop, tp, w.x, 6.05, w.z, yaw, 14.2, .42, .6);
+      put(torTop2, tp, w.x, 6.34, w.z, yaw, 14.6, .16, .7);
+      tp++;
+    }
+    torPillar.count = tp * 2; [torTop, torTop2, torTie].forEach(m => m.count = tp);
+    [torPillar, torTop, torTop2, torTie].forEach(m => m.instanceMatrix.needsUpdate = true);
+  }
+
+  const mistBand = new T.Mesh(new T.PlaneGeometry(520, 520), new T.MeshBasicMaterial({ map: mistTex, transparent: true, depthWrite: false, opacity: .25 }));
+  mistBand.rotation.x = -Math.PI / 2; mistBand.position.y = -6.5; scene.add(mistBand);
+  const _uw = updateWorld;
+  updateWorld = function (dt, t) {
+    _uw(dt, t);
+    drawCliffs(); drawDecor(t);
+    leafMat.bdTime.value = t;
+    mistBand.position.set(camera.position.x, -6.5, camera.position.z);
+    mistBand.material.opacity = .16 + pal.mist * .22; mistBand.material.color.copy(pal.fog).lerp(_c.set('#fff4dc'), .35);
+  };
+
+  // ======================= HERO PANDA OVERHAUL =======================
+  const furTex = (base, dark, light, seed) => cvs(256, 256, (g, w, h) => {
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    const rnd = mulberry(seed);
+    for (let i = 0; i < 3200; i++) {
+      const x = rnd() * w, y = rnd() * h, l = 3 + rnd() * 8;
+      g.strokeStyle = rnd() < .55 ? dark : light; g.globalAlpha = .10 + rnd() * .18; g.lineWidth = .8 + rnd() * 1.1;
+      g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + (rnd() - .5) * 3, y + l * .5, x + (rnd() - .5) * 4, y + l); g.stroke();
+    }
+    g.globalAlpha = 1;
+  });
+  const furWhite = furTex('#f7f5ef', '#c3c6cf', '#ffffff', 3), furBlack = furTex('#1e1e25', '#08080b', '#44444f', 5);
+  const silkTex = cvs(128, 128, (g, w, h) => {
+    g.fillStyle = '#d8262c'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f2c14a'; g.fillRect(0, 10, w, 5); g.fillRect(0, h - 15, w, 5);
+    for (let y = 30; y < h - 24; y += 22) for (let x = 8; x < w; x += 24) { g.fillStyle = 'rgba(242,193,74,.85)'; g.beginPath(); g.arc(x + ((y / 22) % 2) * 12, y, 3, 0, 7); g.fill(); }
+  });
+  const upgraded = new WeakSet();
+  const SPHH = new T.SphereGeometry(1, 32, 22);
+  function heroMat(map, col, rim, key) {
+    const m = toon(col, map ? { map } : {});
+    m.onBeforeCompile = sh => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+        { vec3 V = normalize(vViewPosition); vec3 Nn = normalize(normal);
+          float rim = pow(1.0 - clamp(dot(Nn, V), 0.0, 1.0), 2.2);
+          outgoingLight += vec3(1.0, .90, .70) * rim * ${rim.toFixed(2)};
+          vec3 Hv = normalize(V + vec3(-.35, .75, .55)); float spec = pow(max(dot(Nn, Hv), 0.0), 36.0);
+          outgoingLight += vec3(1.0, .98, .92) * spec * .18; }
+        #include <opaque_fragment>`);
+    };
+    m.customProgramCacheKey = () => key;
+    return m;
+  }
+  const olMat = new T.MeshBasicMaterial({ color: 0x14151b, side: T.BackSide });
+  function addOL(mesh, s = 1.05) { const o = new T.Mesh(mesh.geometry, olMat); o.scale.setScalar(s); mesh.add(o); return o; }
+  function ell(parent, mat, x, y, z, sx, sy, sz, outline = true) {
+    const m = new T.Mesh(SPHH, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); parent.add(m); if (outline) addOL(m, 1.05); return m;
+  }
+  function upgradeRig(r) {
+    if (!r || upgraded.has(r)) return; upgraded.add(r);
+    if (character === 'girl') return;
+    const keep = [r.glider, r.str, r.bubble, r.tring, r.springs];
+    const keepAll = new Set(); keep.forEach(o => o && o.traverse(c => keepAll.add(c)));
+    r.g.traverse(m => { if (m.isMesh && !keepAll.has(m)) m.visible = false; });
+
+    const W = heroMat(furWhite, 0xffffff, .55, 'bd3d-p2-furw');
+    const B = heroMat(furBlack, 0xffffff, .75, 'bd3d-p2-furb');
+    const shirt = heroMat(null, 0x22c3dc, .4, 'bd3d-p2-shirt');
+    const silk = heroMat(silkTex, 0xffffff, .35, 'bd3d-p2-silk');
+    const gold = heroMat(null, 0xf2c14a, .3, 'bd3d-p2-gold');
+    const silkFlat = new T.MeshLambertMaterial({ map: silkTex, color: 0xffffff, emissive: 0x5a0a0a });
+    const goldFlat = new T.MeshLambertMaterial({ color: 0xf6c64e, emissive: 0x5a3a00 });
+    const eyeW = new T.MeshBasicMaterial({ color: 0xffffff });
+    const iris = new T.MeshBasicMaterial({ color: 0x6a3d12 });
+    const pupil = new T.MeshBasicMaterial({ color: 0x0a0a0c });
+    const shine = new T.MeshBasicMaterial({ color: 0xffffff });
+    const blush = new T.MeshBasicMaterial({ color: 0xff8f9c, transparent: true, opacity: .55, depthWrite: false });
+    const innerEar = heroMat(null, 0x3b3340, .3, 'bd3d-p2-ie');
+    const padMat = heroMat(null, 0x4a4250, .3, 'bd3d-p2-pad');
+    const noseMat = heroMat(null, 0x141418, .8, 'bd3d-p2-nose');
+    const body = r.body, head = r.head;
+
+    // body
+    ell(body, B, 0, .60, .02, .43, .46, .38);
+    ell(body, W, 0, .50, -.17, .33, .34, .24);
+    const vest = new T.Mesh(new T.SphereGeometry(.445, 32, 20, 0, Math.PI * 2, .78, .95), shirt); vest.position.set(0, .60, .02); vest.scale.set(1, 1.02, .9); body.add(vest);
+    // the back of the vest (camera side): cyan band across the back
+    const backBand = new T.Mesh(new T.SphereGeometry(.446, 32, 20, 0, Math.PI * 2, .80, .9), shirt); backBand.position.set(0, .60, .02); backBand.scale.set(1, 1.02, .9); body.add(backBand);
+    ell(body, W, 0, .40, .40, .09, .085, .08);
+
+    // scarf
+    const scarf = new T.Group(); scarf.position.set(0, .95, 0); body.add(scarf);
+    const collar = new T.Mesh(new T.TorusGeometry(.28, .095, 12, 28), silkFlat); collar.rotation.x = Math.PI / 2; collar.scale.set(1, 1, .8); scarf.add(collar); addOL(collar, 1.08);
+    ell(scarf, silkFlat, .05, -.07, .27, .09, .08, .07, false);
+    const tails = [];
+    for (let k = 0; k < 2; k++) {
+      const piv = new T.Group(); piv.position.set(-.02 + k * .09, -.05, .26); scarf.add(piv);
+      const len = k ? .62 : .80;
+      const tl = new T.Mesh(new T.BoxGeometry(.17 - k * .03, .04, len, 1, 1, 8), silkFlat); tl.position.z = len / 2; piv.add(tl); addOL(tl, 1.06);
+      const tip = new T.Mesh(new T.BoxGeometry(.17 - k * .03, .042, .06), goldFlat); tip.position.z = len; piv.add(tip);
+      piv.rotation.x = .3 + k * .1; piv.rotation.y = (k ? .2 : -.14);
+      tails.push(piv);
+    }
+    r.p2tails = tails;
+
+    // head (face points to -Z)
+    ell(head, W, 0, .02, 0, .43, .39, .40);
+    for (const sx of [-1, 1]) {
+      ell(head, W, sx * .33, -.10, -.10, .14, .12, .12);
+      ell(head, B, sx * .30, .33, .02, .15, .15, .10);
+      const ie = new T.Mesh(SPHH, innerEar); ie.scale.set(.085, .085, .035); ie.position.set(sx * .30, .33, -.065); head.add(ie);
+      const pt = ell(head, B, sx * .16, .03, -.335, .125, .16, .07, false); pt.rotation.z = sx * .42;
+      const ew = new T.Mesh(SPHH, eyeW); ew.scale.set(.062, .078, .03); ew.position.set(sx * .155, .045, -.392); head.add(ew);
+      const ir = new T.Mesh(SPHH, iris); ir.scale.set(.045, .058, .024); ir.position.set(sx * .15, .04, -.41); head.add(ir);
+      const pu = new T.Mesh(SPHH, pupil); pu.scale.set(.03, .042, .02); pu.position.set(sx * .148, .04, -.424); head.add(pu);
+      const hl = new T.Mesh(SPHH, shine); hl.scale.setScalar(.017); hl.position.set(sx * .15 - .018, .068, -.44); head.add(hl);
+      const hl2 = new T.Mesh(SPHH, shine); hl2.scale.setScalar(.008); hl2.position.set(sx * .15 + .016, .022, -.442); head.add(hl2);
+      const br = ell(head, B, sx * .17, .19, -.35, .075, .02, .02, false); br.rotation.z = sx * -.3;
+      const bl = new T.Mesh(new T.CircleGeometry(.055, 16), blush); bl.position.set(sx * .30, -.07, -.30); bl.rotation.y = Math.PI + sx * .5; head.add(bl);
+    }
+    ell(head, W, 0, -.12, -.36, .15, .105, .10);
+    ell(head, noseMat, 0, -.075, -.455, .058, .04, .035, false);
+    const smile = new T.Mesh(new T.TorusGeometry(.05, .009, 6, 16, Math.PI), noseMat); smile.position.set(0, -.15, -.452); smile.rotation.z = Math.PI; head.add(smile);
+
+    // headband + fluttering tails (tails stream backward, +Z, toward the camera)
+    const band = new T.Mesh(new T.TorusGeometry(.41, .052, 10, 36), silkFlat); band.rotation.x = Math.PI / 2 + .16; band.position.set(0, .17, 0); band.scale.set(1.04, 1, .97); head.add(band);
+    ell(head, silkFlat, -.22, .16, .33, .075, .065, .065, false);
+    const hbTails = [];
+    for (let k = 0; k < 2; k++) {
+      const piv = new T.Group(); piv.position.set(-.22, .16, .34); head.add(piv);
+      const len = k ? .42 : .56;
+      const tl = new T.Mesh(new T.BoxGeometry(.12, .03, len, 1, 1, 6), silkFlat); tl.position.z = len / 2; piv.add(tl); addOL(tl, 1.08);
+      const tip = new T.Mesh(new T.BoxGeometry(.12, .032, .05), goldFlat); tip.position.z = len; piv.add(tip);
+      piv.rotation.set(.15 + k * .3, -.35 - k * .3, 0); hbTails.push(piv);
+    }
+    r.p2hb = hbTails;
+
+    // limbs: paws with pads
+    for (const [limb, y, rr] of [[r.armL, -.40, .125], [r.armR, -.40, .125], [r.legL, -.30, .15], [r.legR, -.30, .15]]) {
+      ell(limb, B, 0, y * .5, 0, rr, Math.abs(y) * .62, rr);
+      ell(limb, B, 0, y, -.03, rr * 1.12, rr * .85, rr * 1.25);
+      const pad = new T.Mesh(SPHH, padMat); pad.scale.set(rr * .5, rr * .38, .02); pad.position.set(0, y, .03 + rr * 1.2); limb.add(pad);
+      for (const ox of [-.045, 0, .045]) { const toe = new T.Mesh(SPHH, padMat); toe.scale.set(.02, .017, .014); toe.position.set(ox * (rr / .125), y + rr * .5, .03 + rr * 1.18); limb.add(toe); }
+    }
+  }
+  const _setRig = setRig;
+  setRig = function () { _setRig(); upgradeRig(rig); };
+  upgradeRig(rig);
+
+  // leaf trail
+  const leafTrailGeo = (() => { const s = new T.Shape(); s.moveTo(0, -.5); s.quadraticCurveTo(.28, 0, 0, .5); s.quadraticCurveTo(-.28, 0, 0, -.5); return new T.ShapeGeometry(s); })();
+  const LEAFN = 16, leafTrail = [];
+  for (let i = 0; i < LEAFN; i++) { const m = new T.Mesh(leafTrailGeo, new T.MeshBasicMaterial({ color: i % 3 ? 0x8fe05a : 0xd8f58a, side: T.DoubleSide, transparent: true, opacity: 0 })); m.visible = false; scene.add(m); leafTrail.push({ m, life: 0, vx: 0, vy: 0, vz: 0, rx: Math.random() * 6 }); }
+  let leafIdx = 0, leafAcc = 0;
+  function spawnLeaf(k) {
+    const L = leafTrail[leafIdx++ % LEAFN];
+    L.life = .55 + Math.random() * .3;
+    L.m.position.set(pDisp.x + (Math.random() - .5) * .5, p.y + .3 + Math.random() * .6, pDisp.z + .5 + Math.random() * .3);
+    L.vx = (Math.random() - .5) * 1.6 * k; L.vy = .6 + Math.random() * 1.2 * k; L.vz = (1.5 + Math.random() * 1.5) * k;
+    L.m.scale.setScalar(.22 + Math.random() * .16); L.m.visible = true;
+  }
+
+  let lean = 0, prevGround = true;
+  const _updatePanda = updatePanda;
+  updatePanda = function (dt, t) {
+    _updatePanda(dt, t);
+    upgradeRig(rig);
+    const r = rig; if (!r.p2tails) return;
+    const playing = gs === 'playing' && !paused;
+    const spd = playing ? speed : 4;
+    r.p2tails.forEach((tl, k) => { tl.rotation.x = .45 + Math.sin(t * (7 + spd * .25) + k * 1.3) * .25 + (playing ? .3 : 0) + (p.fly ? .5 : 0); tl.rotation.z = Math.sin(t * 5.3 + k * 2) * .2; });
+    r.p2hb.forEach((tl, k) => { tl.rotation.x = .1 + k * .3 + Math.sin(t * (8 + spd * .2) + k) * .3; tl.rotation.y = -.35 - k * .3 + Math.sin(t * 6 + k) * .14; });
+    const want = playing ? clamp((laneX(p.lane) - p.x) * .16, -.32, .32) : 0;
+    lean += (want - lean) * Math.min(1, dt * 10);
+    if (!p.dead) r.tilt.rotation.z = lean;
+    if (playing && p.onGround && !p.fly) r.head.rotation.z = Math.sin(r.ph) * .06;
+    let sy = 1, sxz = 1;
+    if (playing && !p.onGround && !p.fly) { const st = clamp(p.vy / 26, -.16, .16); sy += st; sxz -= st * .6; }
+    if (playing && p.slideT > 0) { sy *= .92; sxz *= 1.04; }
+    r.g.scale.set(r.g.scale.x * sxz, r.g.scale.y * sy, r.g.scale.z * sxz);
+    if (playing && p.onGround && !prevGround && !p.fly) { for (let i = 0; i < 5; i++) spawnLeaf(1.6); emit(p.x, p.y + .05, dist, '#9fdc62', 4, 2, .18, .6); }
+    prevGround = p.onGround;
+    if (playing && (p.fly || speed > 17 || (power && power.id === 'rush'))) { leafAcc += dt * (p.fly ? 14 : 8); while (leafAcc > 1) { leafAcc--; spawnLeaf(1); } }
+    for (const L of leafTrail) {
+      if (L.life <= 0) continue;
+      L.life -= dt; L.m.position.x += L.vx * dt; L.m.position.y += L.vy * dt; L.m.position.z += L.vz * dt; L.vy -= dt * 1.2;
+      L.rx += dt * 6; L.m.rotation.set(L.rx, L.rx * .7, L.rx * .4);
+      L.m.material.opacity = clamp(L.life / .5, 0, .95); L.m.visible = L.life > 0;
+    }
+    blob.material.opacity = .95;
+  };
+
+  // warm sunlit stone on the gray boulders (vertex colors only)
+  for (const rs of rockSets) for (const geo of [rs.rock]) {
+    const c = geo.attributes.color; if (!c) continue;
+    for (let i = 0; i < c.count; i++) {
+      const r0 = c.getX(i), g0 = c.getY(i), b0 = c.getZ(i);
+      if (g0 > r0 * 1.08 && g0 > b0 * 1.08) continue; // keep moss
+      const l = (r0 + g0 + b0) / 3;
+      c.setXYZ(i, Math.min(1, l * 1.28 + .06), Math.min(1, l * 1.02 + .03), l * .70);
+    }
+    c.needsUpdate = true;
+  }
+
+  // ---------------- pickups & hazards: emissive accents ----------------
+  const glowSprite = (col, s, op) => { const sp = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: col, transparent: true, opacity: op, depthWrite: false, blending: T.AdditiveBlending })); sp.scale.set(s, s, 1); return sp; };
+  const _pad = F.pad; F.pad = () => { const g = _pad(); const gl = glowSprite(0xffd23a, 3.4, .6); gl.position.set(0, .5, -.7); g.add(gl); const ring = new T.Mesh(new T.TorusGeometry(.85, .05, 8, 28), new T.MeshBasicMaterial({ color: 0xfff0a0 })); ring.rotation.x = Math.PI / 2; ring.position.set(0, .47, -.7); g.add(ring); return g; };
+  const _portal = portalMesh; portalMesh = function (col) { const g = _portal(col); const gl = glowSprite(col, 12, .4); gl.position.set(0, 2.2, 0); g.add(gl); return g; };
+  F.portal_fly = () => portalMesh(0x46ebff); F.portal_run = () => portalMesh(0xffd23a);
+  for (const id of ['shield', 'rush', 'triple', 'spring']) { const f = F['pow_' + id]; if (f) F['pow_' + id] = () => { const g = f(); g.children[0].scale.set(3.6, 3.6, 1); return g; }; }
+  const hazCol = { rock: 0xff5a3c, roller: 0xff5a3c, tangle: 0xffa030, block: 0xff5a3c, bar: 0xffc030 };
+  for (const k of Object.keys(hazCol)) {
+    const f = F[k]; if (!f) continue;
+    F[k] = () => { const g = f(); const gl = glowSprite(hazCol[k], k === 'bar' ? 3.2 : 2.6, .36); gl.position.set(0, k === 'bar' ? 1.2 : .35, -.5); g.add(gl); return g; };
+  }
+  [].concat(coinMesh.material).forEach(m => { if (m && m.emissive) { m.emissive.set('#8a5a00'); m.emissiveIntensity = .55; } });
+
+  // ======================= UI / UX =======================
+  const css = document.createElement('style');
+  css.textContent = `
+  .hudM{padding:6px 26px 8px;border-radius:22px;background:linear-gradient(180deg,rgba(10,32,22,.62),rgba(6,18,12,.42));
+    border:1.5px solid rgba(255,226,150,.38);box-shadow:0 6px 18px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.18);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);top:max(8px,env(safe-area-inset-top))!important}
+  #hScore{font-size:clamp(32px,8vw,46px);letter-spacing:.02em;background:linear-gradient(180deg,#fffdf4,#ffe7a6);-webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:none;filter:drop-shadow(0 2px 0 rgba(42,20,5,.85)) drop-shadow(0 4px 8px rgba(0,0,0,.35))}
+  #hBest{letter-spacing:.14em;font-size:12px;color:#ffe9b8}
+  #hud .pill{background:linear-gradient(180deg,rgba(10,32,22,.66),rgba(6,18,12,.46));border:1.5px solid rgba(255,226,150,.42);box-shadow:0 4px 14px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.16);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding:5px 14px 5px 7px}
+  .zt{background:linear-gradient(90deg,rgba(6,40,48,.7),rgba(6,24,30,.5));border:1px solid rgba(70,235,255,.45);border-radius:999px;padding:4px 10px;letter-spacing:.12em;color:#a8f6ff;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  #bPause{background:linear-gradient(180deg,rgba(10,32,22,.66),rgba(6,18,12,.46));border:1.5px solid rgba(255,226,150,.42);border-radius:16px;box-shadow:0 4px 14px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.16);backdrop-filter:blur(6px)}
+  #hStage{height:12px;border-radius:8px;background:rgba(6,18,12,.55);border:1.5px solid rgba(255,226,150,.4);box-shadow:0 3px 10px rgba(0,0,0,.3)}
+  #hStage i{background:linear-gradient(90deg,#1fc7a6,#ffd23a);box-shadow:0 0 10px rgba(255,210,58,.6)}
+  #hPow{padding:6px 12px;border-radius:14px;background:rgba(6,18,12,.5);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(6px)}
+  #hFly{background:linear-gradient(180deg,rgba(6,26,34,.66),rgba(4,16,22,.5));border:1.5px solid rgba(70,235,255,.45);backdrop-filter:blur(6px)}
+  #hint{bottom:7%!important;font-size:clamp(15px,3.6vw,20px)!important;padding:7px 16px!important;border-radius:999px;border:1.5px solid rgba(70,235,255,.7);background:rgba(6,22,18,.7);backdrop-filter:blur(6px);box-shadow:0 6px 18px rgba(0,0,0,.35)}
+  .bestLine{background:rgba(6,18,12,.5);border:1px solid rgba(255,226,150,.35);border-radius:999px;padding:5px 12px;letter-spacing:.1em;backdrop-filter:blur(6px)}
+  #sMenu .topbar .pill{backdrop-filter:blur(6px);background:linear-gradient(180deg,rgba(10,32,22,.66),rgba(6,18,12,.46));border:1.5px solid rgba(255,226,150,.42)}
+  .tag3d{display:inline-block;background:linear-gradient(180deg,#ffd86a,#f0a830);color:#3a1d05!important;border-radius:10px;padding:2px 12px 3px 18px;letter-spacing:.3em;
+    box-shadow:0 3px 0 #8a4d0a,0 6px 14px rgba(0,0,0,.35);font-size:clamp(16px,4.6vw,24px)!important;margin-top:-6px!important}
+  .ib{background:linear-gradient(180deg,rgba(12,36,24,.78),rgba(6,18,12,.62));border:1.5px solid rgba(255,226,150,.38);box-shadow:0 5px 14px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.14)}
+  #sPause .paused{letter-spacing:.18em}
+  #sDead .bigScore,#sComplete .bigStars{filter:drop-shadow(0 6px 12px rgba(0,0,0,.4))}
+  .panel{border:1.5px solid rgba(255,226,150,.32)!important;box-shadow:0 14px 40px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.1)}
+  `;
+  document.head.appendChild(css);
+
+  // ======================= FINISHED-PRODUCT POLISH (rich textures, no dull gray) =======================
+  const barkTex = cvs(256, 512, (g, w, h) => {
+    const rnd = mulberry(91);
+    const grd = g.createLinearGradient(0, 0, w, 0);
+    grd.addColorStop(0, '#3f8f2a'); grd.addColorStop(.28, '#7ccf45'); grd.addColorStop(.45, '#a8e866'); grd.addColorStop(.62, '#74c440'); grd.addColorStop(1, '#357f24');
+    g.fillStyle = grd; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) { const x = rnd() * w; g.strokeStyle = rnd() < .5 ? 'rgba(30,90,20,.22)' : 'rgba(220,255,160,.20)'; g.lineWidth = 1 + rnd() * 2.5; g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + (rnd() - .5) * 8, h * .33, x + (rnd() - .5) * 8, h * .66, x + (rnd() - .5) * 6, h); g.stroke(); }
+    for (let i = 0; i < 1400; i++) { g.fillStyle = rnd() < .5 ? 'rgba(20,70,15,.12)' : 'rgba(240,255,200,.12)'; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 2 + rnd() * 6); }
+    const ny = h * .90;
+    g.fillStyle = 'rgba(226,250,160,.55)'; g.fillRect(0, ny - 22, w, 10);
+    g.fillStyle = 'rgba(34,96,24,.55)'; g.fillRect(0, ny - 8, w, 6);
+    g.fillStyle = 'rgba(180,230,110,.7)'; g.fillRect(0, ny + 2, w, 4);
+    g.fillStyle = 'rgba(40,100,24,.35)'; g.fillRect(0, ny + 8, w, 22);
+  });
+  barkTex.wrapS = barkTex.wrapT = T.RepeatWrapping;
+  barkTex.repeat.set(1, 36 / 1.5);
+  barkTex.anisotropy = 8;
+  if (T.SRGBColorSpace) barkTex.colorSpace = T.SRGBColorSpace;
+  for (const geo of [stalkNearGeo, stalkFarGeo]) {
+    if (geo.attributes.uv) continue;
+    const pos = geo.attributes.position, nrm = geo.attributes.normal, uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      const nx = nrm ? nrm.getX(i) : pos.getX(i), nz = nrm ? nrm.getZ(i) : pos.getZ(i);
+      uv[i * 2] = (Math.atan2(nz, nx) / (Math.PI * 2)) + .5;
+      uv[i * 2 + 1] = (pos.getY(i) + 14) / 36;
+    }
+    geo.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  }
+  stalkMat.map = barkTex;
+  for (const geo of [stalkNearGeo, stalkFarGeo]) { const c = geo.attributes.color; if (!c) continue; for (let i = 0; i < c.count; i++) { const l = (c.getX(i) + c.getY(i) + c.getZ(i)) / 3; const v = .86 + .14 * Math.min(1, l / .9); c.setXYZ(i, v, v, v); } c.needsUpdate = true; }
+  stalkMat.onBeforeCompile = sh => {};
+  stalkMat.customProgramCacheKey = () => 'bd3d-p2-stalk-bark';
+  stalkMat.needsUpdate = true;
+
+  const toriiTex2 = cvs(128, 128, (g, w, h) => {
+    const rnd = mulberry(12); g.fillStyle = '#e03a22'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 50; i++) { g.strokeStyle = rnd() < .5 ? 'rgba(120,14,6,.28)' : 'rgba(255,150,110,.22)'; g.lineWidth = 1 + rnd() * 2; const x = rnd() * w; g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + 6, h * .3, x - 6, h * .6, x + 2, h); g.stroke(); }
+    g.fillStyle = 'rgba(255,190,140,.18)'; g.fillRect(0, 0, w * .18, h);
+  });
+  if (T.SRGBColorSpace) toriiTex2.colorSpace = T.SRGBColorSpace;
+  toriiMat.map = toriiTex2; toriiMat.needsUpdate = true;
+
+  const stoneTex2 = cvs(128, 128, (g, w, h) => {
+    const rnd = mulberry(4); g.fillStyle = '#cfc3a8'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) { g.fillStyle = rnd() < .5 ? 'rgba(90,75,55,.16)' : 'rgba(255,252,240,.18)'; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 3, 2 + rnd() * 3); }
+    for (let i = 0; i < 46; i++) { g.fillStyle = 'rgba(80,140,55,.38)'; g.beginPath(); g.arc(rnd() * w, h - rnd() * 44, 3 + rnd() * 8, 0, 7); g.fill(); }
+  });
+  if (T.SRGBColorSpace) stoneTex2.colorSpace = T.SRGBColorSpace;
+  stoneMat.map = stoneTex2; stoneMat.needsUpdate = true;
+  lanHalo.material.opacity = .85;
+
+  for (const rs of rockSets) for (const geo of [rs.rock]) {
+    const c = geo.attributes.color; if (!c) continue;
+    for (let i = 0; i < c.count; i++) {
+      const r0 = c.getX(i), g0 = c.getY(i), b0 = c.getZ(i);
+      const l = (r0 + g0 + b0) / 3;
+      if (g0 > r0 * 1.08 && g0 > b0 * 1.08) { c.setXYZ(i, Math.min(1, g0 * .8), Math.min(1, g0 * 1.05), g0 * .45); continue; }
+      c.setXYZ(i, Math.min(1, l * 1.35 + .10), Math.min(1, l * 1.02 + .05), l * .62);
+    }
+    c.needsUpdate = true;
+  }
+
+  const _zp2 = zonePal;
+  zonePal = function (z, dt) {
+    _zp2(z, dt);
+    const day = 1 - pal.night;
+    if (day > .3) {
+      scene.fog.near = Math.max(scene.fog.near, 34);
+      scene.fog.far = Math.max(scene.fog.far, 190);
+      scene.fog.color.set('#d8ecc8').lerp(pal.hor, .35);
+      sun.color.set('#fff0c8'); sun.intensity = Math.max(sun.intensity, 1.35);
+      hemi.color.set('#bfe0ff'); hemi.groundColor.set('#8a9a4a'); hemi.intensity = Math.max(hemi.intensity, .85);
+      mtnLayers.forEach((m, i) => { const u = m.material.uniforms; u.top.value.set(['#3f8f78', '#4f9a86', '#6fb0a0'][i]); u.bot.value.set('#bfe0c8'); });
+    }
+    mistBand.material.opacity = Math.min(mistBand.material.opacity, .10);
+  };
+
+  zonePal(0, -1);
+})();
+</script>
 </body>
 </html>

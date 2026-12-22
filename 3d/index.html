@@ -641,7 +641,7 @@ const mtnLayers=[0,1,2].map(i=>{const m=new THREE.Mesh(ridgeRing(i*31+3,[425,345
 const mistTex=cvs(256,256,(g,w,h)=>{const rnd=mulberry(9);for(let i=0;i<70;i++){const x=rnd()*w,y=rnd()*h,r=20+rnd()*50;for(const ox of [-w,0,w])for(const oy of [-h,0,h]){const rg=g.createRadialGradient(x+ox,y+oy,0,x+ox,y+oy,r);rg.addColorStop(0,'rgba(255,255,255,.4)');rg.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=rg;g.fillRect(x+ox-r,y+oy-r,r*2,r*2);}}},false);
 mistTex.wrapS=mistTex.wrapT=THREE.RepeatWrapping;mistTex.repeat.set(7,7);
 const mistMat=new THREE.MeshBasicMaterial({map:mistTex,transparent:true,depthWrite:false,opacity:.3});
-const mist=new THREE.Mesh(new THREE.PlaneGeometry(520,520),mistMat);mist.rotation.x=-Math.PI/2;mist.position.y=-3.2;scene.add(mist);
+const mist=new THREE.Mesh(new THREE.PlaneGeometry(520,520),mistMat);mist.rotation.x=-Math.PI/2;mist.position.y=-10.5;scene.add(mist);
 // shafts of sunlight slanting through the bamboo
 const rayTex=cvs(64,256,(g,w,h)=>{const gr=g.createLinearGradient(0,0,0,h);gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(.18,'rgba(255,255,255,.6)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;g.fillRect(0,0,w,h);
   const hg=g.createLinearGradient(0,0,w,0);hg.addColorStop(0,'rgba(0,0,0,1)');hg.addColorStop(.5,'rgba(0,0,0,0)');hg.addColorStop(1,'rgba(0,0,0,1)');g.globalCompositeOperation='destination-out';g.fillStyle=hg;g.fillRect(0,0,w,h);});
@@ -822,8 +822,12 @@ function cornerMesh(dir){ // local frame of the incoming path, centred on the tu
   return g;
 }
 const pitGeo=(()=>{const g=new THREE.BoxGeometry(PATH_W-.04,9,1).toNonIndexed();g.translate(0,-4.52,-.5);const pos=g.attributes.position,c=new Float32Array(pos.count*3);
-  for(let i=0;i<pos.count;i++){const t=clamp((pos.getY(i)+9)/9,0,1),k=Math.pow(t,6);c[i*3]=.2*k;c[i*3+1]=.12*k;c[i*3+2]=.05*k;}g.setAttribute('color',new THREE.BufferAttribute(c,3));return g;})();
-const pitMat=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.BackSide,fog:false});
+  for(let i=0;i<pos.count;i++){const k=Math.exp(pos.getY(i)*1.05);c[i*3]=k;c[i*3+1]=k*.88;c[i*3+2]=k*.78;}g.setAttribute('color',new THREE.BufferAttribute(c,3));return g;})();
+const pitTex=cvs(256,256,(g,w,h)=>{const rnd=mulberry(15);g.fillStyle='#6a4a2c';g.fillRect(0,0,w,h);
+  for(let i=0;i<9;i++){g.fillStyle=`rgba(${i%2?150:40},${i%2?110:24},${i%2?70:10},.28)`;g.fillRect(0,i*28+rnd()*10,w,8+rnd()*12);}
+  g.strokeStyle='rgba(170,130,90,.5)';g.lineWidth=2;for(let i=0;i<10;i++){let x=rnd()*w,y=0;g.beginPath();g.moveTo(x,y);for(let k=0;k<6;k++){x+=(rnd()-.5)*26;y+=12+rnd()*30;g.lineTo(x,y);}g.stroke();}
+  for(let i=0;i<50;i++){g.fillStyle=rnd()<.5?'#3a2614':'#8a6a48';g.beginPath();g.ellipse(rnd()*w,rnd()*h,3+rnd()*6,2+rnd()*4,0,0,7);g.fill();}});
+const pitMat=new THREE.MeshBasicMaterial({map:pitTex,vertexColors:true,side:THREE.BackSide,fog:false});
 const hazardTex=cvs(256,64,(c,w,h)=>{c.fillStyle='#ffcf1a';c.fillRect(0,0,w,h);c.fillStyle='#1d1408';for(let x=-h;x<w+h;x+=44){c.beginPath();c.moveTo(x,h);c.lineTo(x+22,h);c.lineTo(x+22+h,0);c.lineTo(x+h,0);c.closePath();c.fill();}});
 hazardTex.wrapS=THREE.RepeatWrapping;hazardTex.repeat.set(3,1);
 const hazardMat=new THREE.MeshLambertMaterial({map:hazardTex,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4});
@@ -1524,7 +1528,7 @@ function updateCamera(dt){
   const tf=(gs==='playing'&&!paused)?clamp((speed-SPEED0)/12,0,1)*6+(power&&power.id==='rush'?4:0):0;
   sky.position.copy(camera.position);sky.material.uniforms.time.value=clock;
   for(const m of mtnLayers)m.position.set(camera.position.x,-24,camera.position.z);
-  mist.position.set(camera.position.x,-3.2,camera.position.z);
+  mist.position.set(camera.position.x,-10.5,camera.position.z);
   floor.position.set(camera.position.x,-12,camera.position.z);
   return tf;
 }

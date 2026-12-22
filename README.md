@@ -6,6 +6,14 @@ A portrait runner starring the PandaPals panda: jump the rocks, stay under the h
 - Hosted with GitHub Pages from the `main` branch, root folder.
 - Scores, coins, skins, stage progress and settings are saved in each player's browser.
 
+## Bamboo Dash 3D
+The 3D version lives in `3d/index.html` (on GitHub Pages it plays at `/3d/`). It is a behind-the-panda lane runner in the Temple Run style, the official game of the PandaPals collection:
+- Swipe or use the arrow keys: left and right to change lanes, up or tap to jump (again in the air to double jump), down to slide.
+- The path winds with corners; the panda turns by itself (switch to manual turns in Settings).
+- Jump or slide past hanging bamboo, jump fallen bamboo and gaps, fly a kite through bamboo gates at three heights.
+- Power-ups: Shield, Indestructible, 3x Jump and Super Jump. Play as Pandarino or Pandarina.
+- Endless, six Stages and a Daily run; saves stay in each player's browser.
+
 ## Modes
 - **Endless:** run as far as you can; a new zone every 1,500 points.
 - **Stages:** six fixed courses with a finish line and up to three stars.
